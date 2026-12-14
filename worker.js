@@ -913,6 +913,9 @@ async function broadcastPush(env, { title, body, tag }) {
 }
 
 // ─── SCHEDULED REMINDER ──────────────────────────────────────────────────────
+// ET date -> Wrapped year to announce at 9:00 AM ET that day.
+const WRAPPED_PUSH_DATES = { '2026-12-14': 2026 };
+
 async function handleScheduled(env, scheduledTime) {
   // Gate on the time the cron was *scheduled* for, never on when it happened
   // to run. Every gate below checks etMinute === 0 or 30, and since Sep 13
@@ -958,6 +961,22 @@ async function handleScheduled(env, scheduledTime) {
   const closeTime = etHour === 16 && etMinute === 0 && isTradingDay && etDate === lastDay;
   // Draft-lock summary: 8 PM ET on lock eve — themes across all locked rosters.
   const lockSummaryTime = etHour === 20 && etMinute === 0 && lockEve;
+
+  // One-off Wrapped launch push. Add a date here each December; the 9 AM slot
+  // is clear of the 9:30 opening-bell kickoff. Gated on scheduledTime like
+  // everything else, so a late tick still fires.
+  if (etHour === 9 && etMinute === 0 && WRAPPED_PUSH_DATES[etDate]) {
+    const year = WRAPPED_PUSH_DATES[etDate];
+    try {
+      const r = await broadcastPush(env, {
+        title: `🎁 Your ${year} Pit Wrapped is here`,
+        body: 'Your year in picks, beers and bad decisions. Open The Pit to see yours.',
+        tag: `pit-wrapped-${year}`,
+      });
+      console.log(`[wrapped] push sent=${r.sent} cleaned=${r.cleaned}`);
+    } catch (e) { console.error(`[wrapped] push failed: ${e && e.message || e}`); }
+    return;
+  }
 
   if (kickoffTime) {
     try { await handleWeekKickoff(env, etDate); } catch {}

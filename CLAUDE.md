@@ -212,6 +212,9 @@ tap right/left or arrow keys to move, Esc to close. Computed entirely from
   36 tickers (scoring counts those as 0; the daily maths sees the real moves).
 - `.wr` sets `display:flex`, which overrides the `hidden` attribute — so
   `.wr[hidden] { display: none; }` is what makes `closeWrapped()` actually work.
+- **Launch push**: `WRAPPED_PUSH_DATES` in worker.js maps an ET date to a
+  Wrapped year; at 9:00 AM ET that day the cron broadcasts "🎁 Your <year> Pit
+  Wrapped is here". Add next December's date there. (2026: Mon Dec 14.)
 - Falling money is a `.wr-rain` layer (z-index 0, behind content) built once
   per open with negative animation delays so bills are already mid-fall; off
   under `prefers-reduced-motion`.
