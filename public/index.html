@@ -192,6 +192,21 @@ input:focus { border-color: var(--accent); }
 .wr-8 { background: linear-gradient(160deg, #111 0%, #3a0a0a 100%); }
 .wr-9 { background: linear-gradient(160deg, #fb7185 0%, #f59e0b 100%); color: #111; }
 .wr-10 { background: linear-gradient(160deg, #0f172a 0%, #1db954 140%); }
+/* .wr sets display:flex, which beats the [hidden] attribute's UA style — so
+   closeWrapped() set hidden=true and nothing disappeared. */
+.wr[hidden] { display: none; }
+/* Falling money. Sits between the gradient and the text; negative delays mean
+   the bills are already mid-fall when a card appears instead of starting empty. */
+.wr-rain { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.wr-rain span { position: absolute; top: -12%; opacity: .38; animation: wr-fall linear infinite; will-change: transform; }
+@keyframes wr-fall { to { transform: translateY(125vh) rotate(var(--wr-rot, 300deg)); } }
+.wr-card > :not(.wr-rain) { position: relative; z-index: 1; }
+.wr-card > .wr-bars { position: absolute; z-index: 2; }
+.wr-card > .wr-close { position: absolute; z-index: 3; }
+.wr-card > .wr-hint { position: absolute; }
+@media (prefers-reduced-motion: reduce) { .wr-rain { display: none; } }
+.wr-4 .wr-split, .wr-9 .wr-split { border-top-color: rgba(0,0,0,.2); }
+.wr-split { margin-top: 26px; padding-top: 18px; border-top: 1px solid rgba(255,255,255,.25); }
 /* Light gradients need dark chrome, or the bars and close button vanish. */
 .wr-4 .wr-bar, .wr-9 .wr-bar { background: rgba(0,0,0,.18); }
 .wr-4 .wr-bar.done, .wr-9 .wr-bar.done { background: #111; }
@@ -953,7 +968,48 @@ function wrappedYear() {
   return null;
 }
 
-function computeWrapped(player, year) {
+// Previous trading day (skips weekends and MARKET_HOLIDAYS), as YYYY-MM-DD.
+function prevTradingDayStr(ds) {
+  const d = new Date(ds + 'T12:00:00Z');
+  for (let i = 0; i < 10; i++) {
+    d.setUTCDate(d.getUTCDate() - 1);
+    const s2 = d.toISOString().slice(0, 10), dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !MARKET_HOLIDAYS.has(s2)) return s2;
+  }
+  return null;
+}
+
+// Day-by-day dollar P&L for one roster in one week, from the prices_daily
+// snapshots. Each snapshot is whatever the last app refresh that day saw, so a
+// mid-afternoon snapshot can shift some of that day's move into the next day;
+// the week's last day uses the real 4 PM close instead. A day only counts if
+// the point before it is the previous trading day — otherwise a missing
+// snapshot would turn a two-day move into one fake "huge day".
+function dailyPnls(picks, open, daily, close, weekStart) {
+  const lastDay = lastTradingDay(weekStart).toISOString().slice(0, 10);
+  const firstDay = firstTradingDay(weekStart).toISOString().slice(0, 10);
+  const days = Object.keys(daily || {}).sort();
+  if (Object.keys(close || {}).length && !days.includes(lastDay)) days.push(lastDay);
+  const out = [];
+  const last = {};                       // carry-forward price per ticker
+  for (const p of picks) last[p.ticker] = Number(open[p.ticker]);
+  const value = () => picks.reduce((v, p) => {
+    const o = Number(open[p.ticker]), px = last[p.ticker];
+    return (o > 0 && px > 0) ? v + (Number(p.allocation) || 0) * (px / o) : v + (Number(p.allocation) || 0);
+  }, 0);
+  let prevDay = null, prevVal = value();
+  for (const d of days) {
+    const snap = (d === lastDay && Object.keys(close || {}).length) ? close : (daily[d] || {});
+    for (const p of picks) { const px = Number(snap[p.ticker]); if (px > 0) last[p.ticker] = px; }
+    const v = value();
+    const contiguous = prevDay === null ? d === firstDay : prevTradingDayStr(d) === prevDay;
+    if (contiguous) out.push({ day: d, pnl: v - prevVal });
+    prevDay = d; prevVal = v;
+  }
+  return out;
+}
+
+function computeWrapped(player, year, dailyByWeek) {
   const y = String(year);
   const weeks = LEAGUE_HISTORY.filter(w => String(w.week_start).startsWith(y) && w.status === 'closed'
     && Object.keys(w.prices_close || {}).length);
@@ -961,6 +1017,7 @@ function computeWrapped(player, year) {
   const leagueGroup = new Map(); let leagueKnown = 0;
   let played = 0, pnl = 0, wins = 0, beersWon = 0, beersOwed = 0, green = 0;
   let bestWeek = null, worstWeek = null, streak = 0, bestStreak = 0;
+  let bestDay = null, worstDay = null;
   const h2h = {};            // other -> { shared, lost, beat }
   const legs = [];
   for (const w of weeks) {
@@ -990,6 +1047,12 @@ function computeWrapped(player, year) {
       r.shared++; if (v > mine) r.lost++; else r.beat++;
     }
     const open = w.prices_open || {}, close = w.prices_close || {};
+    if (dailyByWeek && dailyByWeek[w.week_start]) {
+      for (const dp of dailyPnls(w.rosters[player] || [], open, dailyByWeek[w.week_start], close, w.week_start)) {
+        if (!bestDay || dp.pnl > bestDay.pnl) bestDay = dp;
+        if (!worstDay || dp.pnl < worstDay.pnl) worstDay = dp;
+      }
+    }
     for (const p of (w.rosters[player] || [])) {
       const o = Number(open[p.ticker]), c = Number(close[p.ticker]);
       if (!(o > 0) || !(c > 0)) continue;
@@ -1046,7 +1109,7 @@ function computeWrapped(player, year) {
 
   return {
     player, year, played, totalWeeks: weeks.length, pnl, rank, field: board.length,
-    wins, beersWon, beersOwed, green, bestStreak, bestWeek, worstWeek,
+    wins, beersWon, beersOwed, green, bestStreak, bestWeek, worstWeek, bestDay, worstDay,
     picks: legs.length, distinct: byTicker.size, repeatRate: legs.length ? repeats / legs.length : 0,
     hitRate: legs.length ? legs.filter(l => l.ret > 0).length / legs.length : 0,
     topTicker: topTicker ? { ticker: topTicker.ticker, n: topTicker.n, avg: topTicker.sum / topTicker.n } : null,
@@ -3247,6 +3310,17 @@ function buildWrappedCards(w) {
     <div class="wr-big">${wrUsd(w.bestWeek.pnl)}</div>
     <div class="wr-line">The week of ${esc(fmtDate(w.bestWeek.week))}.</div>`);
 
+  const dayLabel = (ds) => new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US',
+    { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (w.bestDay && w.worstDay) card(9, `<div class="wr-kicker">Your best day</div>
+    <div class="wr-big">${wrUsd(w.bestDay.pnl)}</div>
+    <div class="wr-line">${esc(dayLabel(w.bestDay.day))}</div>
+    <div class="wr-split">
+      <div class="wr-kicker">Your worst day</div>
+      <div class="wr-big">${wrUsd(w.worstDay.pnl)}</div>
+      <div class="wr-line">${esc(dayLabel(w.worstDay.day))}</div>
+    </div>`);
+
   if (w.nemesis || w.victim) card(8, `<div class="wr-kicker">Your nemesis</div>
     ${w.nemesis ? `<div class="wr-title">${esc(w.nemesis.name)}</div>
       <div class="wr-line">beat you ${w.nemesis.lost} of the ${w.nemesis.shared} weeks you both played.</div>`
@@ -3278,11 +3352,41 @@ function buildWrappedCards(w) {
   return c;
 }
 
-function openWrapped(year) {
-  const w = computeWrapped(MY_NAME, year);
+// Daily snapshots aren't in LEAGUE_HISTORY (they dwarf everything else), so
+// fetch them once, the first time Wrapped opens. If that fails the story still
+// opens, just without the best/worst-day card.
+const _wrDaily = {};
+async function loadWrappedDaily(year) {
+  if (_wrDaily[year]) return _wrDaily[year];
+  try {
+    const rows = await sb(`sdl_weeks?select=week_start,prices_daily&week_start=gte.${year}-01-01&week_start=lte.${year}-12-31`);
+    const map = {};
+    for (const r of (rows || [])) map[r.week_start] = r.prices_daily || {};
+    _wrDaily[year] = map;
+  } catch { return null; }
+  return _wrDaily[year];
+}
+
+let _wrRain = '';
+function buildWrappedRain() {
+  const glyphs = ['💵', '💵', '💵', '💸', '🪙', '💰'];
+  let h = '';
+  for (let i = 0; i < 16; i++) {
+    const dur = 6 + Math.random() * 6;
+    h += `<span style="left:${(Math.random() * 96).toFixed(1)}%;font-size:${(18 + Math.random() * 18).toFixed(0)}px;` +
+      `animation-duration:${dur.toFixed(1)}s;animation-delay:-${(Math.random() * dur).toFixed(1)}s;` +
+      `--wr-rot:${Math.round(Math.random() * 540 - 270)}deg">${glyphs[i % glyphs.length]}</span>`;
+  }
+  return h;
+}
+
+async function openWrapped(year) {
+  const daily = await loadWrappedDaily(year);
+  const w = computeWrapped(MY_NAME, year, daily);
   if (!w) { showToast(`No completed weeks in ${year} yet.`, 'error'); return; }
   _wrCards = buildWrappedCards(w);
   _wrIdx = 0;
+  _wrRain = buildWrappedRain();
   let el = document.getElementById('wrapped');
   if (!el) {
     el = document.createElement('div');
@@ -3314,6 +3418,7 @@ function renderWrappedCard() {
   const c = _wrCards[_wrIdx];
   const last = _wrIdx === _wrCards.length - 1;
   el.innerHTML = `<div class="wr-card wr-${c.bg}">
+    <div class="wr-rain">${_wrRain}</div>
     <div class="wr-bars">${_wrCards.map((_, i) => `<div class="wr-bar${i <= _wrIdx ? ' done' : ''}"></div>`).join('')}</div>
     <button class="wr-close" aria-label="Close">×</button>
     ${c.body}

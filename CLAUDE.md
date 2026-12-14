@@ -200,6 +200,21 @@ tap right/left or arrow keys to move, Esc to close. Computed entirely from
   group a player over-weights most vs everyone else (≥8 picks, ≥1.25× league).
   An absolute 25% cutoff made 11 of 12 players "The Generalist".
 - Nemesis = who beat you the most times over ≥4 shared weeks.
+- **Best/worst day** come from `prices_daily`, which `LEAGUE_HISTORY`
+  deliberately omits. `loadWrappedDaily(year)` fetches it once (~120 KB/year)
+  the first time Wrapped opens; if that fails the story still opens, minus the
+  day card. `dailyPnls()` only counts a day whose previous point is the
+  previous trading day, so a missing snapshot can't merge two days into one
+  fake "huge day", and uses the real 4 PM close for the week's last day.
+  Snapshots are whatever the last app refresh that day saw, so a day's move can
+  partly land on the next day. Sum of days reconciles to the weekly P&L to
+  within $50 for every week except **Jul 20**, whose close only captured 15 of
+  36 tickers (scoring counts those as 0; the daily maths sees the real moves).
+- `.wr` sets `display:flex`, which overrides the `hidden` attribute — so
+  `.wr[hidden] { display: none; }` is what makes `closeWrapped()` actually work.
+- Falling money is a `.wr-rain` layer (z-index 0, behind content) built once
+  per open with negative animation delays so bills are already mid-fall; off
+  under `prefers-reduced-motion`.
 
 ## Worker secrets currently expected
 
