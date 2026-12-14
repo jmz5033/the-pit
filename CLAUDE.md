@@ -187,9 +187,19 @@ A Spotify-style year-in-review per player: an 11-card full-screen story
 tap right/left or arrow keys to move, Esc to close. Computed entirely from
 `LEAGUE_HISTORY` (which now also selects `status`) — no network calls.
 
-- Shown via `wrappedBannerHtml()` at the top of This Week and My Stats, only
-  while `wrappedYear()` is set: December shows the current year, January the
-  previous one, otherwise nothing.
+- **Where it lives.** My Stats always lists a Wrapped button for every year the
+  player has one (`wrappedStatsHtml()`), all year round — that's its permanent
+  home. This Week shows a promo banner (`wrappedBannerHtml()`) only during
+  `wrappedYear()` (December → current year, January → previous) **and only
+  until first viewed**: `closeWrapped()` sets `localStorage pit_wrapped_seen_<year>`,
+  re-renders the week so the banner goes, and toasts that it's in My Stats.
+- `.wr` is z-index 3000, above the weekly results popup (2900). At 1000 it
+  opened *underneath* that popup when both were up.
+- **`ensureLeagueHistory()`** — LEAGUE_HISTORY used to load only on the
+  returning-player startup path. The join screen (`joinLeague`) skipped it, and
+  a failed fetch left it empty for the session, silently blanking Wrapped, My
+  Stats and the Bench/Field/Winners draft tabs. Join now awaits it, and
+  `renderStats` retries it when empty.
 - Weekly winners and beers use **`computeAllScores`**, the same scoring as the
   History tab, so "beers you're owed" matches what players already see there.
   Every other player in a week owes that week's winner one beer.

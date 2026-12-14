@@ -165,7 +165,7 @@ input:focus { border-color: var(--accent); }
 .stats-note { font-size: 10px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .stats-footer { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
 /* The Pit Wrapped */
-.wr { position: fixed; inset: 0; z-index: 1000; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; }
+.wr { position: fixed; inset: 0; z-index: 3000; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; }
 .wr-card { position: relative; width: 100%; max-width: 440px; height: 100%; max-height: 860px; display: flex; flex-direction: column; justify-content: center; padding: 56px 30px 40px; box-sizing: border-box; overflow: hidden; animation: wr-in .35s ease-out; }
 @keyframes wr-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
 .wr-bars { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; gap: 4px; z-index: 2; }
@@ -1388,6 +1388,16 @@ function getPlayerColor(name) {
 // and nothing here needs intra-week points.
 let LEAGUE_HISTORY = [];
 
+// Load LEAGUE_HISTORY if it isn't loaded yet. seedPlayerColorOrder swallows a
+// failed fetch and leaves it empty, which silently blanks Wrapped, My Stats and
+// the history-based draft tabs; this lets those retry instead of staying empty.
+let _historyLoading = null;
+function ensureLeagueHistory() {
+  if (LEAGUE_HISTORY.length) return Promise.resolve();
+  if (!_historyLoading) _historyLoading = seedPlayerColorOrder().finally(() => { _historyLoading = null; });
+  return _historyLoading;
+}
+
 async function seedPlayerColorOrder() {
   try {
     LEAGUE_HISTORY = await sb('sdl_weeks?order=week_start.asc&select=week_start,status,rosters,prices_open,prices_close') || [];
@@ -1897,6 +1907,10 @@ async function joinLeague() {
   hide('view-join'); show('view-app');
   document.getElementById('settings-name').textContent = name;
   document.getElementById('header-meta').innerHTML = `Real market data · Mon–Fri<br>Playing as <strong style="color:var(--accent)">${esc(name)}</strong>`;
+  // Same order as the returning-player path at load. Skipping this left
+  // LEAGUE_HISTORY empty for anyone signing in from the join screen: no
+  // Wrapped, a blank My Stats, and empty Bench/Field/Winners draft tabs.
+  await ensureLeagueHistory();
   loadWeek();
   loadHistory();
   updatePushUiState();
@@ -3403,6 +3417,7 @@ async function openWrapped(year) {
   }
   el.hidden = false;
   document.body.style.overflow = 'hidden';
+  _wrYear = year;
   renderWrappedCard();
 }
 
@@ -3426,10 +3441,17 @@ function renderWrappedCard() {
   </div>`;
 }
 
+let _wrYear = null;
 function closeWrapped() {
   const el = document.getElementById('wrapped');
   if (el) el.hidden = true;
   document.body.style.overflow = '';
+  // First time through: retire the This Week banner and point to its new home.
+  if (_wrYear && typeof localStorage !== 'undefined' && !wrappedSeen(_wrYear)) {
+    try { localStorage.setItem(wrappedSeenKey(_wrYear), '1'); } catch {}
+    if (typeof showToast === 'function') showToast('Your Wrapped lives in My Stats now — replay it anytime.', 'success', 4500);
+    if (WK && typeof renderWeek === 'function') renderWeek();
+  }
 }
 
 document.addEventListener('keydown', (e) => {
@@ -3440,10 +3462,26 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') wrStep(-1);
 });
 
-// Entry point shown on This Week and My Stats while Wrapped season is on.
+// Permanent home: My Stats lists every year you have a Wrapped for, all year
+// round, so it never disappears once the December banner is gone.
+function wrappedStatsHtml() {
+  if (!MY_NAME || !LEAGUE_HISTORY.length) return '';
+  const years = [...new Set(LEAGUE_HISTORY.map(w => String(w.week_start).slice(0, 4)))]
+    .sort().reverse()
+    .filter(y => computeWrapped(MY_NAME, Number(y)));
+  return years.map(y => `<button class="wr-banner" onclick="openWrapped(${y})">
+    <span>🎁 Your ${y} Pit Wrapped<small>Replay your year in picks, beers and bad decisions</small></span><span>→</span></button>`).join('');
+}
+
+// Entry point shown on This Week while Wrapped season is on, until viewed.
+function wrappedSeenKey(yr) { return `pit_wrapped_seen_${yr}`; }
+function wrappedSeen(yr) { try { return !!localStorage.getItem(wrappedSeenKey(yr)); } catch { return false; } }
+
+// This Week banner: only during Wrapped season, and only until you've opened it.
+// After that it lives permanently in My Stats (wrappedStatsHtml).
 function wrappedBannerHtml() {
   const yr = wrappedYear();
-  if (!yr || !MY_NAME || !LEAGUE_HISTORY.length || !computeWrapped(MY_NAME, yr)) return '';
+  if (!yr || !MY_NAME || !LEAGUE_HISTORY.length || wrappedSeen(yr) || !computeWrapped(MY_NAME, yr)) return '';
   return `<button class="wr-banner" onclick="openWrapped(${yr})">
     <span>🎁 Your ${yr} Pit Wrapped is here<small>Your year in picks, beers and bad decisions</small></span><span>→</span></button>`;
 }
@@ -3460,6 +3498,10 @@ function renderStats() {
   if (!el) return;
   if (!LEAGUE_HISTORY.length) {
     el.innerHTML = `<div class="loading">Loading history…</div>`;
+    ensureLeagueHistory().then(() => {
+      if (LEAGUE_HISTORY.length) renderStats();
+      else el.innerHTML = `<div class="stats-note">Couldn't load league history. Pull to refresh or try again shortly.</div>`;
+    });
     return;
   }
   const s = computePlayerStats(MY_NAME);
@@ -3473,7 +3515,7 @@ function renderStats() {
     `<div class="stat-tile-val ${cls||''}">${esc(value)}</div>` +
     (sub ? `<div class="stat-tile-sub">${esc(sub)}</div>` : '') + `</div>`;
 
-  let h = wrappedBannerHtml() + `<div class="stats-head">Report card · ${esc(MY_NAME)} · ${s.weeks} completed week${s.weeks===1?'':'s'}</div>`;
+  let h = wrappedStatsHtml() + `<div class="stats-head">Report card · ${esc(MY_NAME)} · ${s.weeks} completed week${s.weeks===1?'':'s'}</div>`;
 
   h += `<div class="stat-tiles">
     ${tile('Total P&L', fmtMoney(s.pnl), signCls(s.pnl))}
