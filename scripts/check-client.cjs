@@ -68,6 +68,7 @@ const REQUIRED = [
   'getLockTime', 'firstTradingDay', 'lastTradingDay',
   'computePlayerStats', 'weekPortfolios', 'renderStats',
   'switchTab', 'loadWeek', 'renderWeek',
+  'computeWrapped', 'openWrapped', 'buildWrappedCards',
 ];
 
 let failed = false;

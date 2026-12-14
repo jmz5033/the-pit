@@ -164,6 +164,40 @@ input:focus { border-color: var(--accent); }
 .stats-two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
 .stats-note { font-size: 10px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
 .stats-footer { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+/* The Pit Wrapped */
+.wr { position: fixed; inset: 0; z-index: 1000; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; user-select: none; -webkit-user-select: none; }
+.wr-card { position: relative; width: 100%; max-width: 440px; height: 100%; max-height: 860px; display: flex; flex-direction: column; justify-content: center; padding: 56px 30px 40px; box-sizing: border-box; overflow: hidden; animation: wr-in .35s ease-out; }
+@keyframes wr-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+.wr-bars { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; gap: 4px; z-index: 2; }
+.wr-bar { flex: 1; height: 3px; border-radius: 2px; background: rgba(255,255,255,.3); }
+.wr-bar.done { background: #fff; }
+.wr-close { position: absolute; top: 26px; right: 14px; z-index: 3; background: none; border: 0; color: #fff; font-size: 26px; line-height: 1; cursor: pointer; opacity: .85; padding: 4px 8px; }
+.wr-kicker { font-size: 15px; font-weight: 700; letter-spacing: .3px; opacity: .85; margin-bottom: 14px; }
+.wr-big { font-family: 'JetBrains Mono', monospace; font-size: clamp(48px, 16vw, 84px); font-weight: 800; line-height: 1; letter-spacing: -2px; margin-bottom: 18px; word-break: break-word; }
+.wr-title { font-size: clamp(30px, 9vw, 44px); font-weight: 800; line-height: 1.05; letter-spacing: -1px; margin-bottom: 16px; }
+.wr-line { font-size: 17px; line-height: 1.45; opacity: .92; margin-bottom: 8px; }
+.wr-sub { font-size: 13px; opacity: .7; margin-top: 18px; line-height: 1.5; }
+.wr-hint { position: absolute; bottom: 18px; left: 0; right: 0; text-align: center; font-size: 11px; opacity: .55; letter-spacing: .5px; }
+.wr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; margin-top: 10px; }
+.wr-cell-l { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; opacity: .7; }
+.wr-cell-v { font-family: 'JetBrains Mono', monospace; font-size: 19px; font-weight: 700; margin-top: 2px; }
+.wr-0 { background: linear-gradient(160deg, #1db954 0%, #0b5d2a 100%); }
+.wr-1 { background: linear-gradient(160deg, #ff4f9a 0%, #5b1a7a 100%); }
+.wr-2 { background: linear-gradient(160deg, #f9b233 0%, #c2410c 100%); }
+.wr-3 { background: linear-gradient(160deg, #3b82f6 0%, #1e1b4b 100%); }
+.wr-4 { background: linear-gradient(160deg, #e8ff47 0%, #4d7c0f 100%); color: #111; }
+.wr-5 { background: linear-gradient(160deg, #06b6d4 0%, #134e4a 100%); }
+.wr-6 { background: linear-gradient(160deg, #ef4444 0%, #3f0d0d 100%); }
+.wr-7 { background: linear-gradient(160deg, #a78bfa 0%, #2e1065 100%); }
+.wr-8 { background: linear-gradient(160deg, #111 0%, #3a0a0a 100%); }
+.wr-9 { background: linear-gradient(160deg, #fb7185 0%, #f59e0b 100%); color: #111; }
+.wr-10 { background: linear-gradient(160deg, #0f172a 0%, #1db954 140%); }
+/* Light gradients need dark chrome, or the bars and close button vanish. */
+.wr-4 .wr-bar, .wr-9 .wr-bar { background: rgba(0,0,0,.18); }
+.wr-4 .wr-bar.done, .wr-9 .wr-bar.done { background: #111; }
+.wr-4 .wr-close, .wr-9 .wr-close { color: #111; }
+.wr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; margin-bottom: 16px; border-radius: 12px; cursor: pointer; color: #fff; background: linear-gradient(110deg, #1db954, #5b1a7a 60%, #ff4f9a); font-weight: 700; border: 0; width: 100%; text-align: left; font-size: 15px; }
+.wr-banner small { display: block; font-weight: 500; opacity: .85; font-size: 12px; margin-top: 2px; }
 .seed-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .seed-tab { font-family: 'JetBrains Mono', monospace; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; padding: 5px 9px; border-radius: 5px; border: 1px solid var(--border2); background: transparent; color: var(--muted); cursor: pointer; transition: all 0.12s; }
 .seed-tab:hover { color: var(--muted2); border-color: var(--border); }
@@ -888,6 +922,141 @@ function computePlayerStats(player) {
   };
 }
 
+// ─── THE PIT WRAPPED ──────────────────────────────────────────────────────────
+// A Spotify-style year-in-review per player, computed from LEAGUE_HISTORY with
+// no network calls. Weekly winners and beers use computeAllScores — the same
+// scoring as the History tab — so "beers you're owed" matches what players
+// already see there.
+
+// Sector → persona. Keys are Finnhub industry labels as they appear in rosters.
+const WRAPPED_PERSONAS = [
+  { title: 'The Chip Fiend', blurb: 'You would short your house to buy more silicon.', sectors: ['Semiconductors'] },
+  { title: 'The Tech Bro', blurb: 'If it has an app, a cloud or a keynote, you were in.', sectors: ['Technology','Telecommunication','Communications','Communication Services','Communications Equipment'] },
+  { title: 'The Lab Coat', blurb: 'Clinical trials are your sports betting.', sectors: ['Pharmaceuticals','Biotechnology','Health Care','Life Sciences Tools & Services'] },
+  { title: 'The Power Broker', blurb: 'Grids, reactors and anything that keeps a data centre lit.', sectors: ['Energy','Utilities','Electrical Equipment','Metals & Mining','Chemicals'] },
+  { title: 'The Suit', blurb: 'Banks, brokers and the house that always wins.', sectors: ['Financial Services','Banking','Insurance'] },
+  { title: 'The Mall Rat', blurb: 'You trade like you shop.', sectors: ['Retail','Textiles, Apparel & Luxury Goods','Consumer products','Leisure Products','Diversified Consumer Services','Food Products','Beverages','Tobacco','Consumer Staples'] },
+  { title: 'The Showrunner', blurb: 'Streaming, casinos and a good night out.', sectors: ['Media','Hotels, Restaurants & Leisure'] },
+  { title: 'The Arms Dealer', blurb: 'Defence budgets only go one way, right?', sectors: ['Aerospace & Defense'] },
+  { title: 'The Road Warrior', blurb: 'Cars, planes, trains and ships.', sectors: ['Automobiles','Auto Components','Road & Rail','Airlines','Marine','Logistics & Transportation'] },
+  { title: 'The Hard Hat', blurb: 'You like companies that make actual things.', sectors: ['Machinery','Construction','Building','Industrial Conglomerates','Commercial Services & Supplies','Trading Companies & Distributors','Professional Services','Distributors'] },
+  { title: 'The Landlord', blurb: 'Bricks, mortar and rent cheques.', sectors: ['Real Estate'] },
+];
+
+// Wrapped season shown in the app: the current year in December, last year in
+// January (so it's still there over the holidays), otherwise none for the banner.
+function wrappedYear() {
+  const now = new Date();
+  const m = now.getUTCMonth();
+  if (m === 11) return now.getUTCFullYear();
+  if (m === 0) return now.getUTCFullYear() - 1;
+  return null;
+}
+
+function computeWrapped(player, year) {
+  const y = String(year);
+  const weeks = LEAGUE_HISTORY.filter(w => String(w.week_start).startsWith(y) && w.status === 'closed'
+    && Object.keys(w.prices_close || {}).length);
+  const seasonPnl = {}, seasonWeeks = {}, seasonWins = {};
+  const leagueGroup = new Map(); let leagueKnown = 0;
+  let played = 0, pnl = 0, wins = 0, beersWon = 0, beersOwed = 0, green = 0;
+  let bestWeek = null, worstWeek = null, streak = 0, bestStreak = 0;
+  const h2h = {};            // other -> { shared, lost, beat }
+  const legs = [];
+  for (const w of weeks) {
+    const scores = computeAllScores(w);
+    const ranked = Object.entries(scores).filter(([, v]) => v !== null).sort((a, b) => b[1] - a[1]);
+    for (const [n, v] of ranked) { seasonPnl[n] = (seasonPnl[n] || 0) + v; seasonWeeks[n] = (seasonWeeks[n] || 0) + 1; }
+    if (ranked.length > 1) seasonWins[ranked[0][0]] = (seasonWins[ranked[0][0]] || 0) + 1;
+    // League-wide sector mix, to judge which way each player leans.
+    for (const picks of Object.values(w.rosters || {})) {
+      for (const p of (picks || [])) {
+        const g = WRAPPED_PERSONAS.find(pp => pp.sectors.includes(p.sector));
+        if (g) { leagueGroup.set(g, (leagueGroup.get(g) || 0) + 1); leagueKnown++; }
+      }
+    }
+    const mine = scores[player];
+    if (mine === null || mine === undefined) { streak = 0; continue; }
+    played++; pnl += mine;
+    if (ranked.length > 1) {
+      if (ranked[0][0] === player) { wins++; beersWon += ranked.length - 1; } else beersOwed++;
+    }
+    if (mine > 0) { green++; streak++; bestStreak = Math.max(bestStreak, streak); } else streak = 0;
+    if (!bestWeek || mine > bestWeek.pnl) bestWeek = { week: w.week_start, pnl: mine };
+    if (!worstWeek || mine < worstWeek.pnl) worstWeek = { week: w.week_start, pnl: mine };
+    for (const [o, v] of ranked) {
+      if (o === player) continue;
+      const r = h2h[o] || (h2h[o] = { shared: 0, lost: 0, beat: 0 });
+      r.shared++; if (v > mine) r.lost++; else r.beat++;
+    }
+    const open = w.prices_open || {}, close = w.prices_close || {};
+    for (const p of (w.rosters[player] || [])) {
+      const o = Number(open[p.ticker]), c = Number(close[p.ticker]);
+      if (!(o > 0) || !(c > 0)) continue;
+      const ret = (c - o) / o;
+      legs.push({ ticker: p.ticker, sector: p.sector || 'Other', ret, pnl: ret * (Number(p.allocation) || 0), week: w.week_start });
+    }
+  }
+  if (!played) return null;
+
+  // Season standing = weeks won, the same order as the History standings.
+  // Ranking on total P&L would reward playing less: most of the league is down
+  // on the year, so a five-week player would out-rank a 35-week one.
+  const board = Object.keys(seasonWeeks).sort((a, b) =>
+    (seasonWins[b] || 0) - (seasonWins[a] || 0) ||
+    (seasonPnl[b] / seasonWeeks[b]) - (seasonPnl[a] / seasonWeeks[a]));
+  const rank = board.indexOf(player) + 1;
+
+  const byTicker = new Map();
+  for (const l of legs) {
+    const t = byTicker.get(l.ticker) || { ticker: l.ticker, n: 0, sum: 0 };
+    t.n++; t.sum += l.ret; byTicker.set(l.ticker, t);
+  }
+  const topTicker = [...byTicker.values()].sort((a, b) => b.n - a.n || b.sum - a.sum)[0];
+  const repeats = legs.length - byTicker.size;
+
+  const sorted = [...legs].sort((a, b) => b.ret - a.ret);
+
+  // Persona: the sector group this player leans into hardest *relative to the
+  // league*. An absolute share doesn't work — with ~11 groups almost nobody
+  // puts a quarter of their picks in one, so everyone came out "Generalist".
+  // Needs 8+ picks in the group and a real tilt (25% above league) to count.
+  const groupCount = new Map(); let known = 0;
+  for (const l of legs) {
+    const g = WRAPPED_PERSONAS.find(pp => pp.sectors.includes(l.sector));
+    if (!g) continue;
+    known++; groupCount.set(g, (groupCount.get(g) || 0) + 1);
+  }
+  const tilts = [...groupCount.entries()]
+    .filter(([, n]) => n >= 8)
+    .map(([g, n]) => ({ g, n, share: n / known, tilt: (n / known) / ((leagueGroup.get(g) || 1) / leagueKnown) }))
+    .sort((a, b) => b.tilt - a.tilt);
+  const lean = tilts[0];
+  const persona = (lean && lean.tilt >= 1.25)
+    ? { title: lean.g.title, blurb: lean.g.blurb, share: lean.share, tilt: lean.tilt }
+    : { title: 'The Generalist', blurb: 'Never met a sector you wouldn’t try.', share: null, tilt: null };
+
+  // Nemesis = whoever beat you the most times (and more often than not), over
+  // at least 4 shared weeks so a couple of bad weeks can't crown one.
+  const rivals = Object.entries(h2h).filter(([, r]) => r.shared >= 4);
+  const nemesis = rivals.filter(([, r]) => r.lost > r.beat)
+    .sort((a, b) => b[1].lost - a[1].lost || (b[1].lost / b[1].shared) - (a[1].lost / a[1].shared))[0];
+  const victim = rivals.filter(([, r]) => r.beat > r.lost)
+    .sort((a, b) => b[1].beat - a[1].beat || (b[1].beat / b[1].shared) - (a[1].beat / a[1].shared))[0];
+
+  return {
+    player, year, played, totalWeeks: weeks.length, pnl, rank, field: board.length,
+    wins, beersWon, beersOwed, green, bestStreak, bestWeek, worstWeek,
+    picks: legs.length, distinct: byTicker.size, repeatRate: legs.length ? repeats / legs.length : 0,
+    hitRate: legs.length ? legs.filter(l => l.ret > 0).length / legs.length : 0,
+    topTicker: topTicker ? { ticker: topTicker.ticker, n: topTicker.n, avg: topTicker.sum / topTicker.n } : null,
+    bestPick: sorted[0] || null, worstPick: sorted[sorted.length - 1] || null,
+    persona,
+    nemesis: nemesis ? { name: nemesis[0], ...nemesis[1] } : null,
+    victim: victim ? { name: victim[0], ...victim[1] } : null,
+  };
+}
+
 // ─── DRAFT SUGGESTION TABS ────────────────────────────────────────────────────
 // Which tab is showing, plus the lazily-fetched earnings calendar. Earnings is
 // the only tab needing a network call, so it's fetched on first open rather
@@ -1158,7 +1327,7 @@ let LEAGUE_HISTORY = [];
 
 async function seedPlayerColorOrder() {
   try {
-    LEAGUE_HISTORY = await sb('sdl_weeks?order=week_start.asc&select=week_start,rosters,prices_open,prices_close') || [];
+    LEAGUE_HISTORY = await sb('sdl_weeks?order=week_start.asc&select=week_start,status,rosters,prices_open,prices_close') || [];
     if (!LEAGUE_HISTORY.length) return;
     const seen = new Set(playerOrder);
     for (const r of LEAGUE_HISTORY) {
@@ -1850,7 +2019,7 @@ async function renderWeek() {
     }
   }
 
-  let html = `<div class="week-bar">
+  let html = wrappedBannerHtml() + `<div class="week-bar">
     <div>
       <div class="week-title">Week of ${fmtDate(WK.week_start)}</div>
       <div class="week-meta">${fmtDate(WK.week_start)} — ${fmtDate(wkFri.toISOString().slice(0,10))} &nbsp;·&nbsp; ${statusPill}</div>
@@ -3025,6 +3194,155 @@ function switchTab(name) {
   if (name === 'stats') renderStats();
 }
 
+
+// ─── THE PIT WRAPPED: STORY OVERLAY ───────────────────────────────────────────
+let _wrCards = [], _wrIdx = 0;
+
+function wrUsd(n) { return (n >= 0 ? '+$' : '−$') + Math.abs(Math.round(n)).toLocaleString('en-US'); }
+function wrPct(x) { return (x >= 0 ? '+' : '−') + Math.abs(x * 100).toFixed(1) + '%'; }
+
+function buildWrappedCards(w) {
+  const c = [];
+  const card = (bg, body) => c.push({ bg, body });
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  card(0, `<div class="wr-kicker">THE PIT WRAPPED</div>
+    <div class="wr-title">${esc(w.player)}, here's your ${w.year} in The Pit.</div>
+    <div class="wr-line">${plural(w.played, 'week')} played · ${plural(w.picks, 'pick')} · ${plural(w.distinct, 'different stock')}.</div>
+    <div class="wr-sub">Tap to keep going.</div>`);
+
+  card(1, `<div class="wr-kicker">In the beer standings you finished</div>
+    <div class="wr-big">#${w.rank}</div>
+    <div class="wr-line">of ${w.field} players, with ${plural(w.wins, 'week')} won.</div>
+    ${w.rank === 1 ? '<div class="wr-sub">Champion of The Pit. The beers are on everyone else.</div>'
+      : w.rank === w.field ? '<div class="wr-sub">Somebody had to be last. Next year.</div>' : ''}`);
+
+  const net = w.beersWon - w.beersOwed;
+  card(2, `<div class="wr-kicker">This year you were owed</div>
+    <div class="wr-big">🍺 ${w.beersWon}</div>
+    <div class="wr-line">…and you owed ${plural(w.beersOwed, 'beer')} yourself.</div>
+    <div class="wr-sub">${net > 0 ? `Net: ${plural(net, 'beer')} in the black. Drink up.`
+      : net < 0 ? `Net: ${plural(-net, 'beer')} in the red. Time to buy a round.` : 'Dead even. Perfectly balanced.'}</div>`);
+
+  card(3, `<div class="wr-kicker">Your season P&L</div>
+    <div class="wr-big">${wrUsd(w.pnl)}</div>
+    <div class="wr-line">${plural(w.green, 'green week')} out of ${w.played}${w.bestStreak > 1 ? `, with a best run of ${w.bestStreak} in a row` : ''}.</div>
+    <div class="wr-sub">You picked a winner ${Math.round(w.hitRate * 100)}% of the time.</div>`);
+
+  if (w.topTicker && w.topTicker.n > 1) card(4, `<div class="wr-kicker">The stock you couldn't quit</div>
+    <div class="wr-big">${esc(w.topTicker.ticker)}</div>
+    <div class="wr-line">Drafted ${w.topTicker.n} times, averaging ${wrPct(w.topTicker.avg)} a week.</div>
+    <div class="wr-sub">${w.topTicker.avg >= 0 ? 'Loyalty paid off.' : 'Loyal to a fault.'}</div>`);
+
+  if (w.bestPick) card(5, `<div class="wr-kicker">Your best call of the year</div>
+    <div class="wr-big">${esc(w.bestPick.ticker)}</div>
+    <div class="wr-line">${wrPct(w.bestPick.ret)} in the week of ${esc(fmtDate(w.bestPick.week))}.</div>`);
+
+  if (w.worstPick && w.worstPick.ret < 0) card(6, `<div class="wr-kicker">The one that hurt</div>
+    <div class="wr-big">${esc(w.worstPick.ticker)}</div>
+    <div class="wr-line">${wrPct(w.worstPick.ret)} in the week of ${esc(fmtDate(w.worstPick.week))}.</div>
+    <div class="wr-sub">We don't talk about it.</div>`);
+
+  if (w.bestWeek) card(3, `<div class="wr-kicker">${w.bestWeek.pnl >= 0 ? 'Your best week' : 'Your least-bad week'}</div>
+    <div class="wr-big">${wrUsd(w.bestWeek.pnl)}</div>
+    <div class="wr-line">The week of ${esc(fmtDate(w.bestWeek.week))}.</div>`);
+
+  if (w.nemesis || w.victim) card(8, `<div class="wr-kicker">Your nemesis</div>
+    ${w.nemesis ? `<div class="wr-title">${esc(w.nemesis.name)}</div>
+      <div class="wr-line">beat you ${w.nemesis.lost} of the ${w.nemesis.shared} weeks you both played.</div>`
+      : `<div class="wr-title">Nobody</div><div class="wr-line">Nobody beat you more often than you beat them.</div>`}
+    ${w.victim ? `<div class="wr-sub">And you owned ${esc(w.victim.name)}: ${w.victim.beat} of ${w.victim.shared}.</div>` : ''}`);
+
+  const trait = w.repeatRate >= 0.5 ? `A creature of habit: ${Math.round(w.repeatRate * 100)}% of your picks were names you'd drafted before.`
+    : w.repeatRate <= 0.2 ? `An explorer: ${w.distinct} different stocks in ${w.picks} picks.`
+    : `${w.distinct} different stocks, with a few favourites you kept coming back to.`;
+  card(7, `<div class="wr-kicker">Your Pit personality</div>
+    <div class="wr-title">${esc(w.persona.title)}</div>
+    <div class="wr-line">${esc(w.persona.blurb)}</div>
+    ${w.persona.tilt ? `<div class="wr-sub">${Math.round(w.persona.share * 100)}% of your picks — ${w.persona.tilt.toFixed(1)}× the league average.</div>` : ''}
+    <div class="wr-sub">${esc(trait)}</div>`);
+
+  const cell = (l, v) => `<div><div class="wr-cell-l">${l}</div><div class="wr-cell-v">${v}</div></div>`;
+  card(10, `<div class="wr-kicker">THE PIT WRAPPED ${w.year}</div>
+    <div class="wr-title">${esc(w.player)}</div>
+    <div class="wr-line">${esc(w.persona.title)}</div>
+    <div class="wr-grid">
+      ${cell('Standing', `#${w.rank} of ${w.field}`)}
+      ${cell('Weeks won', w.wins)}
+      ${cell('Season P&L', wrUsd(w.pnl))}
+      ${cell('Beers', `+${w.beersWon} / −${w.beersOwed}`)}
+      ${cell('Top stock', w.topTicker ? esc(w.topTicker.ticker) : '—')}
+      ${cell('Best call', w.bestPick ? `${esc(w.bestPick.ticker)} ${wrPct(w.bestPick.ret)}` : '—')}
+    </div>
+    <div class="wr-sub">Screenshot this and send it to the group chat.</div>`);
+  return c;
+}
+
+function openWrapped(year) {
+  const w = computeWrapped(MY_NAME, year);
+  if (!w) { showToast(`No completed weeks in ${year} yet.`, 'error'); return; }
+  _wrCards = buildWrappedCards(w);
+  _wrIdx = 0;
+  let el = document.getElementById('wrapped');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'wrapped';
+    el.className = 'wr';
+    document.body.appendChild(el);
+    // Tap the left third to go back, anywhere else to go forward — the usual
+    // story-viewer gesture.
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('.wr-close')) { closeWrapped(); return; }
+      const r = el.getBoundingClientRect();
+      if (e.clientX - r.left < r.width / 3) wrStep(-1); else wrStep(1);
+    });
+  }
+  el.hidden = false;
+  document.body.style.overflow = 'hidden';
+  renderWrappedCard();
+}
+
+function wrStep(d) {
+  const n = _wrIdx + d;
+  if (n >= _wrCards.length) { closeWrapped(); return; }
+  _wrIdx = Math.max(0, n);
+  renderWrappedCard();
+}
+
+function renderWrappedCard() {
+  const el = document.getElementById('wrapped');
+  const c = _wrCards[_wrIdx];
+  const last = _wrIdx === _wrCards.length - 1;
+  el.innerHTML = `<div class="wr-card wr-${c.bg}">
+    <div class="wr-bars">${_wrCards.map((_, i) => `<div class="wr-bar${i <= _wrIdx ? ' done' : ''}"></div>`).join('')}</div>
+    <button class="wr-close" aria-label="Close">×</button>
+    ${c.body}
+    <div class="wr-hint">${last ? 'Tap to close' : 'Tap right for next · left to go back'}</div>
+  </div>`;
+}
+
+function closeWrapped() {
+  const el = document.getElementById('wrapped');
+  if (el) el.hidden = true;
+  document.body.style.overflow = '';
+}
+
+document.addEventListener('keydown', (e) => {
+  const el = document.getElementById('wrapped');
+  if (!el || el.hidden) return;
+  if (e.key === 'Escape') closeWrapped();
+  else if (e.key === 'ArrowRight' || e.key === ' ') wrStep(1);
+  else if (e.key === 'ArrowLeft') wrStep(-1);
+});
+
+// Entry point shown on This Week and My Stats while Wrapped season is on.
+function wrappedBannerHtml() {
+  const yr = wrappedYear();
+  if (!yr || !MY_NAME || !LEAGUE_HISTORY.length || !computeWrapped(MY_NAME, yr)) return '';
+  return `<button class="wr-banner" onclick="openWrapped(${yr})">
+    <span>🎁 Your ${yr} Pit Wrapped is here<small>Your year in picks, beers and bad decisions</small></span><span>→</span></button>`;
+}
+
 // ─── STATS TAB ────────────────────────────────────────────────────────────────
 // Note: the identically-named `fmt` in showWeekResultsPopup is a local const,
 // not a global, so this needs its own.
@@ -3050,7 +3368,7 @@ function renderStats() {
     `<div class="stat-tile-val ${cls||''}">${esc(value)}</div>` +
     (sub ? `<div class="stat-tile-sub">${esc(sub)}</div>` : '') + `</div>`;
 
-  let h = `<div class="stats-head">Report card · ${esc(MY_NAME)} · ${s.weeks} completed week${s.weeks===1?'':'s'}</div>`;
+  let h = wrappedBannerHtml() + `<div class="stats-head">Report card · ${esc(MY_NAME)} · ${s.weeks} completed week${s.weeks===1?'':'s'}</div>`;
 
   h += `<div class="stat-tiles">
     ${tile('Total P&L', fmtMoney(s.pnl), signCls(s.pnl))}

@@ -180,6 +180,27 @@ Stats uses its own top-level `fmtMoney` — calling `fmt` from `renderStats`
 throws at runtime and silently blanks the tab, which a syntax check won't
 catch.
 
+## The Pit Wrapped
+
+A Spotify-style year-in-review per player: an 11-card full-screen story
+(`openWrapped(year)` → `buildWrappedCards(computeWrapped(player, year))`),
+tap right/left or arrow keys to move, Esc to close. Computed entirely from
+`LEAGUE_HISTORY` (which now also selects `status`) — no network calls.
+
+- Shown via `wrappedBannerHtml()` at the top of This Week and My Stats, only
+  while `wrappedYear()` is set: December shows the current year, January the
+  previous one, otherwise nothing.
+- Weekly winners and beers use **`computeAllScores`**, the same scoring as the
+  History tab, so "beers you're owed" matches what players already see there.
+  Every other player in a week owes that week's winner one beer.
+- **Standing is by weeks won, not P&L.** Most of the league is down on the
+  year, so ranking by total P&L rewarded playing *less* (a 5-week player ranked
+  #2). Tiebreak is average weekly P&L.
+- **Persona is relative to the league**, not an absolute share: the sector
+  group a player over-weights most vs everyone else (≥8 picks, ≥1.25× league).
+  An absolute 25% cutoff made 11 of 12 players "The Generalist".
+- Nemesis = who beat you the most times over ≥4 shared weeks.
+
 ## Worker secrets currently expected
 
 | Secret | Used by |
