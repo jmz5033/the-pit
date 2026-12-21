@@ -1691,7 +1691,7 @@ function drawChart(rosters, open, daily, livePrices) {
   if (legend) {
     legend.innerHTML = series.map(s => {
       const lastPnl = s.pts.length ? s.pts[s.pts.length-1].pnl : 0;
-      const sign = lastPnl >= 0 ? '+' : '';
+      const sign = lastPnl >= 0 ? '+' : '−';
       const cls = lastPnl >= 0 ? 'green' : 'red';
       return `<div class="chart-legend-item">
         <div class="chart-legend-dot" style="background:${s.color}"></div>
@@ -2154,7 +2154,7 @@ async function renderWeek() {
       const isLead = leader && ps.name === leader.name && ps.done;
       const isMe = ps.name === MY_NAME;
       const cls = ps.pnl > 0 ? 'green' : ps.pnl < 0 ? 'red' : 'muted-c';
-      const sign = ps.pnl > 0 ? '+' : '';
+      const sign = ps.pnl > 0 ? '+' : ps.pnl < 0 ? '−' : '';
       const pnlStr = ps.done && ps.pnl !== null
         ? `${sign}$${Math.abs(ps.pnl).toLocaleString('en-US',{maximumFractionDigits:0})}`
         : ps.done ? '—' : `${ps.pickCount}/10 picks`;
@@ -2189,8 +2189,19 @@ async function renderWeek() {
   // My draft pane
   if (!myDone && draftOpen && !locked) {
     html += `<div id="draft-pane"></div>`;
-  } else if (!myDone && locked) {
-    html += `<div class="info-bar">⏰ <strong>Draft is locked.</strong> ${esc(lockMessage(WK.week_start))}. Draft opens again at the next market close.</div>`;
+  } else if (!myDone && (locked || WK.status !== 'draft')) {
+    // Sitting the week out. Picks are public once the draft locks, so a
+    // spectator gets the same heatmap and positions table as everyone else —
+    // previously both were gated on having drafted, which left non-players
+    // with a scoreboard and nothing to dig into.
+    const hasOpens = Object.keys(WK.prices_open || {}).length > 0;
+    html += WK.status === 'draft'
+      ? `<div class="info-bar">🔒 <strong>Picks are locked</strong> and you're sitting this one out. Prices start at the opening bell — check back after 9:30 AM ET.</div>`
+      : `<div class="info-bar">👀 <strong>You're sitting this week out</strong> — here's how everyone's doing. The next draft opens at ${WK.status === 'closed' ? 'this week’s' : 'Friday’s'} market close.</div>`;
+    if (hasOpens && allPlayers.length) {
+      html += buildPositionHeatmap(rosters, WK.prices_open || {}, livePrices);
+      html += buildLiveTable(rosters, WK.prices_open || {}, livePrices);
+    }
   } else if (!myDone && !draftOpen) {
     html += `<div class="info-bar">📅 <strong>Draft opens after this week's market close</strong> (Fri 4 PM ET, or Thu on holiday-Friday weeks).</div>`;
   } else if (myDone) {
@@ -2379,7 +2390,7 @@ function buildLiveTable(rosters, open, live) {
     };
 
     const pnlCls = pnl > 0 ? 'green' : pnl < 0 ? 'red' : 'muted-c';
-    const pnlSign = pnl > 0 ? '+' : '';
+    const pnlSign = pnl > 0 ? '+' : pnl < 0 ? '−' : '';
 
     html += `<tr>
       <td>
@@ -2649,7 +2660,7 @@ function buildRosterView(player, picks, open, live, isMe=false) {
   if (!picks.length) return '';
   const total = picks.reduce((s,p) => s + (calcPnl(p,open,live)||0), 0);
   const cls = total > 0 ? 'green' : total < 0 ? 'red' : 'muted-c';
-  const sign = total > 0 ? '+' : '';
+  const sign = total > 0 ? '+' : total < 0 ? '−' : '';
   const slug = String(player).replace(/[^A-Za-z0-9]/g, '_').slice(0, 40) || 'p';
   const arrow = isMe ? '▾' : '▸';
   const bodyDisplay = isMe ? '' : 'display:none';
@@ -2674,7 +2685,7 @@ function buildRosterView(player, picks, open, live, isMe=false) {
     const prevClose = lastPriorDate ? (daily[lastPriorDate] || {})[p.ticker] : op;
     const dayPct = (lv && prevClose && prevClose > 0) ? ((lv - prevClose) / prevClose * 100) : null;
     const cls2 = pnl > 0 ? 'green' : pnl < 0 ? 'red' : 'muted-c';
-    const sign2 = pnl > 0 ? '+' : '';
+    const sign2 = pnl > 0 ? '+' : pnl < 0 ? '−' : '';
     html += `<tr>
       <td>
         <div style="font-weight:700;font-size:13px">${esc(p.ticker)}</div>
@@ -3171,7 +3182,7 @@ function renderHistory(rows, settlements) {
     <table class="standings-table"><thead><tr><th>Player</th><th>W</th><th>L</th><th>Total P&L</th></tr></thead><tbody>`;
     for (const n of sortedPlayers) {
       const cls = (totalPnl[n]||0)>=0?'green':'red';
-      const sign = (totalPnl[n]||0)>=0?'+':'';
+      const sign = (totalPnl[n]||0)>=0?'+':'−';
       const pColor = getPlayerColor(n);
       html += `<tr>
         <td style="color:${pColor}">${esc(n)}${n===MY_NAME?' ★':''}</td>
@@ -3212,7 +3223,7 @@ function renderHistory(rows, settlements) {
       <div class="hist-scores">`;
     for (const [n, v] of sorted) {
       const cls = v>=0?'green':'red';
-      const sign = v>=0?'+':'';
+      const sign = v>=0?'+':'−';
       html += `<span class="hist-score-chip" style="${n===MY_NAME?'border-color:var(--accent);color:var(--accent)':''}">${esc(n)}: <span class="${cls}">${sign}$${Math.abs(v).toLocaleString('en-US',{maximumFractionDigits:0})}</span></span>`;
     }
     html += `</div>`;
@@ -3907,7 +3918,9 @@ function animatePnl(el, targetValue, prefix = '') {
     // Ease out cubic
     const eased = 1 - Math.pow(1 - t, 3);
     const cur = startVal + (targetValue - startVal) * eased;
-    const sign = cur >= 0 ? '+' : '';
+    // Losses need an explicit minus: Math.abs drops it, and red text alone
+    // reads as "$4,701" — easy to mistake for a gain.
+    const sign = cur >= 0 ? '+' : '−';
     el.textContent = prefix + sign + '$' + Math.abs(cur).toLocaleString('en-US', { maximumFractionDigits: 0 });
     if (t < 1) { requestAnimationFrame(tick); }
     else {
