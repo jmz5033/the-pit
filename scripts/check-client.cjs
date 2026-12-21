@@ -69,6 +69,7 @@ const REQUIRED = [
   'computePlayerStats', 'weekPortfolios', 'renderStats',
   'switchTab', 'loadWeek', 'renderWeek',
   'computeWrapped', 'openWrapped', 'buildWrappedCards',
+  'renderAdmin', 'adminFetch', 'renderAdminUnlock',
 ];
 
 let failed = false;

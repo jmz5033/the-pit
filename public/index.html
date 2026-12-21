@@ -213,6 +213,19 @@ input:focus { border-color: var(--accent); }
 .wr-4 .wr-close, .wr-9 .wr-close { color: #111; }
 .wr-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; margin-bottom: 16px; border-radius: 12px; cursor: pointer; color: #fff; background: linear-gradient(110deg, #1db954, #5b1a7a 60%, #ff4f9a); font-weight: 700; border: 0; width: 100%; text-align: left; font-size: 15px; }
 .wr-banner small { display: block; font-weight: 500; opacity: .85; font-size: 12px; margin-top: 2px; }
+/* Admin */
+.adm-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+.adm-h { font-size: 15px; font-weight: 700; margin-bottom: 4px; }
+.adm-note { font-size: 11px; color: var(--muted2); margin-bottom: 12px; line-height: 1.5; }
+.adm-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.adm-in { background: var(--surface2); border: 1px solid var(--border2); color: var(--ink); border-radius: 6px; padding: 7px 9px; font-size: 13px; font-family: 'JetBrains Mono', monospace; min-width: 0; }
+.adm-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.adm-tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .5px; padding: 4px; }
+.adm-tbl td { padding: 3px 2px; }
+.adm-tbl .adm-in { padding: 7px 5px; font-size: 12px; }
+.adm-tbl .adm-in { width: 100%; box-sizing: border-box; }
+.adm-msg { font-size: 12px; margin-top: 8px; line-height: 1.5; }
+.adm-ok { color: var(--green); } .adm-err { color: var(--red); } .adm-warn { color: #f59e0b; }
 .seed-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .seed-tab { font-family: 'JetBrains Mono', monospace; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; padding: 5px 9px; border-radius: 5px; border: 1px solid var(--border2); background: transparent; color: var(--muted); cursor: pointer; transition: all 0.12s; }
 .seed-tab:hover { color: var(--muted2); border-color: var(--border); }
@@ -719,6 +732,7 @@ canvas.pit-chart {
     <button class="tab" id="t-history" onclick="switchTab('history')">History</button>
     <button class="tab" id="t-stats" onclick="switchTab('stats')">My Stats</button>
     <button class="tab" id="t-settings" onclick="switchTab('settings')">Rules / Settings</button>
+    <button class="tab hidden" id="t-admin" onclick="switchTab('admin')">Admin</button>
   </div>
 
   <div id="tab-week">
@@ -735,6 +749,10 @@ canvas.pit-chart {
     <div id="stats-body"></div>
   </div>
 
+  <div id="tab-admin" class="hidden">
+    <div id="admin-body"></div>
+  </div>
+
   <div id="tab-settings" class="hidden">
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:32px;max-width:500px">
       <div style="font-size:20px;font-weight:700;margin-bottom:20px">Settings</div>
@@ -745,6 +763,7 @@ canvas.pit-chart {
         <button class="btn btn-ghost" onclick="logout()">← Change Name</button>
         <button class="btn btn-danger btn-sm" onclick="resetWeek()">Reset My Picks</button>
       </div>
+      <div id="admin-unlock" style="margin-bottom:20px"></div>
       <hr class="divider">
       <div class="info-bar" style="color:var(--muted2)">
         <strong style="display:block;margin-bottom:6px">Rules</strong>
@@ -3263,12 +3282,13 @@ async function resetWeek() {
 // ─── UTILS ────────────────────────────────────────────────────────────────────
 
 function switchTab(name) {
-  for (const t of ['week','history','stats','settings']) {
+  for (const t of ['week','history','stats','settings','admin']) {
     document.getElementById('tab-'+t).classList.toggle('hidden', t!==name);
     document.getElementById('t-'+t).classList.toggle('active', t===name);
   }
   if (name === 'history') loadHistory();
   if (name === 'stats') renderStats();
+  if (name === 'admin') renderAdmin();
 }
 
 
@@ -3484,6 +3504,270 @@ function wrappedBannerHtml() {
   if (!yr || !MY_NAME || !LEAGUE_HISTORY.length || wrappedSeen(yr) || !computeWrapped(MY_NAME, yr)) return '';
   return `<button class="wr-banner" onclick="openWrapped(${yr})">
     <span>🎁 Your ${yr} Pit Wrapped is here<small>Your year in picks, beers and bad decisions</small></span><span>→</span></button>`;
+}
+
+
+// ─── ADMIN ────────────────────────────────────────────────────────────────────
+// Access is the worker's PUSH_ADMIN_KEY, checked by /api/admin/check and then
+// kept on this device. Every admin action goes through /api/admin/*, which
+// re-checks the key, so a player name alone grants nothing.
+const ADMIN_KEY_STORE = 'pit_admin_key';
+function adminKey() { try { return localStorage.getItem(ADMIN_KEY_STORE) || ''; } catch { return ''; } }
+
+async function adminFetch(path, body) {
+  const r = await fetch(path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'x-admin-key': adminKey(), 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await r.json(); } catch {}
+  if (r.status === 403) { adminLock(true); throw new Error('Admin key rejected — unlock again.'); }
+  if (!r.ok) throw new Error(data.error || `request failed (${r.status})`);
+  return data;
+}
+
+function renderAdminUnlock() {
+  const el = document.getElementById('admin-unlock');
+  if (!el) return;
+  const on = !!adminKey();
+  document.getElementById('t-admin')?.classList.toggle('hidden', !on);
+  el.innerHTML = on
+    ? `<div style="font-size:12px;color:var(--muted2)">🔐 Admin is unlocked on this device — see the <a href="#" onclick="switchTab('admin');return false">Admin</a> tab.</div>`
+    : `<details><summary style="cursor:pointer;font-size:12px;color:var(--muted2)">🔐 Admin</summary>
+        <div class="adm-row" style="margin-top:10px">
+          <input id="admin-key-in" class="adm-in" type="password" placeholder="Admin key" autocomplete="off" style="flex:1">
+          <button class="btn btn-ghost btn-sm" onclick="adminUnlock()">Unlock</button>
+        </div><div id="admin-unlock-msg" class="adm-msg"></div></details>`;
+}
+
+async function adminUnlock() {
+  const key = (document.getElementById('admin-key-in')?.value || '').trim();
+  const msg = document.getElementById('admin-unlock-msg');
+  if (!key) return;
+  try {
+    const r = await fetch('/api/admin/check', { headers: { 'x-admin-key': key } });
+    if (!r.ok) { msg.innerHTML = '<span class="adm-err">That key was rejected.</span>'; return; }
+    try { localStorage.setItem(ADMIN_KEY_STORE, key); } catch {}
+    renderAdminUnlock();
+    switchTab('admin');
+  } catch { msg.innerHTML = '<span class="adm-err">Couldn\u2019t reach the server.</span>'; }
+}
+
+function adminLock(rejected) {
+  try { localStorage.removeItem(ADMIN_KEY_STORE); } catch {}
+  renderAdminUnlock();
+  if (!document.getElementById('tab-admin')?.classList.contains('hidden')) switchTab('settings');
+  if (rejected) showToast('Admin key rejected — unlock again in Settings.', 'error', 4000);
+}
+
+let _adm = { week: null, player: null, rows: [], msg: {} };
+
+function admWeeks() {
+  const all = [...LEAGUE_HISTORY];
+  if (WK && !all.some(w => w.week_start === WK.week_start)) all.push(WK);
+  return all.sort((a, b) => b.week_start.localeCompare(a.week_start));
+}
+function admWeek() { return admWeeks().find(w => w.week_start === _adm.week) || null; }
+
+function admLoadRows() {
+  const w = admWeek();
+  const picks = (w && w.rosters && w.rosters[_adm.player]) || [];
+  const o = (w && w.prices_open) || {}, c = (w && w.prices_close) || {};
+  _adm.rows = picks.map(p => ({ ticker: p.ticker, allocation: p.allocation, name: p.name, sector: p.sector,
+    open: o[p.ticker] ?? '', close: c[p.ticker] ?? '', open0: o[p.ticker] ?? '', close0: c[p.ticker] ?? '' }));
+}
+
+function admSetMsg(section, cls, text) { _adm.msg[section] = { cls, text }; renderAdmin(); }
+function admMsg(section) { const m = _adm.msg[section]; return m ? `<div class="adm-msg ${m.cls}">${esc(m.text)}</div>` : ''; }
+
+// Re-pull league data after a change so every tab (and this panel) shows it.
+async function admReload() {
+  LEAGUE_HISTORY = [];
+  await ensureLeagueHistory();
+  if (typeof loadWeek === 'function') loadWeek();
+}
+
+function renderAdmin() {
+  const el = document.getElementById('admin-body');
+  if (!el) return;
+  if (!adminKey()) { el.innerHTML = '<div class="info-bar">Unlock admin in Settings first.</div>'; return; }
+  const weeks = admWeeks();
+  if (!_adm.week && weeks.length) _adm.week = (WK && WK.week_start) || weeks[0].week_start;
+  const w = admWeek();
+  const players = w ? Object.keys(w.rosters || {}).sort() : [];
+  const allNames = [...new Set(LEAGUE_HISTORY.flatMap(x => Object.keys(x.rosters || {})))].sort();
+  const closed = w && w.status === 'closed';
+
+  let h = `<div class="adm-card"><div class="adm-h">Rosters &amp; prices</div>
+    <div class="adm-note">Swap a player's picks, change allocations, or fix a bad open/close price. A ticker swapped in after the open has no cost basis until you enter an open price.</div>
+    <div class="adm-row">
+      <select class="adm-in" onchange="_adm.week=this.value;_adm.player=null;_adm.rows=[];renderAdmin()">
+        ${weeks.map(x => `<option value="${esc(x.week_start)}"${x.week_start === _adm.week ? ' selected' : ''}>${esc(fmtDate(x.week_start))} · ${esc(x.status || '')}</option>`).join('')}
+      </select>
+      <select class="adm-in" onchange="admPickPlayer(this.value)">
+        <option value="">Player…</option>
+        ${players.map(p => `<option value="${esc(p)}"${p === _adm.player ? ' selected' : ''}>${esc(p)}</option>`).join('')}
+        <option value="__new__">+ Add a player to this week</option>
+      </select>
+    </div>`;
+  if (_adm.player) {
+    const total = _adm.rows.reduce((t, r) => t + (Number(r.allocation) || 0), 0);
+    h += `<div class="picks-table-wrap"><table class="adm-tbl" style="table-layout:fixed">
+      <colgroup><col style="width:21%"><col style="width:20%"><col style="width:${closed ? 25 : 50}%">${closed ? '<col style="width:25%">' : ''}<col style="width:9%"></colgroup>
+      <thead><tr>
+        <th>Ticker</th><th>Alloc $</th><th>Open</th>${closed ? '<th>Close</th>' : ''}<th></th></tr></thead><tbody>`;
+    _adm.rows.forEach((r, i) => {
+      h += `<tr>
+        <td><input class="adm-in" value="${esc(r.ticker)}" oninput="_adm.rows[${i}].ticker=this.value.toUpperCase()"></td>
+        <td><input class="adm-in" type="number" step="1000" value="${esc(r.allocation)}" oninput="_adm.rows[${i}].allocation=this.value"></td>
+        <td><input class="adm-in" type="number" step="any" value="${esc(r.open)}" placeholder="—" oninput="_adm.rows[${i}].open=this.value"></td>
+        ${closed ? `<td><input class="adm-in" type="number" step="any" value="${esc(r.close)}" placeholder="—" oninput="_adm.rows[${i}].close=this.value"></td>` : ''}
+        <td><button class="remove-btn" onclick="_adm.rows.splice(${i},1);renderAdmin()">×</button></td></tr>`;
+    });
+    h += `</tbody></table></div>
+      <div class="adm-row" style="margin-top:10px">
+        <button class="btn btn-ghost btn-sm" onclick="_adm.rows.push({ticker:'',allocation:5000,open:'',close:'',open0:'',close0:''});renderAdmin()">+ Pick</button>
+        <span style="font-size:11px;color:${total === BUDGET ? 'var(--muted2)' : 'var(--red)'}">${_adm.rows.length} picks · $${total.toLocaleString('en-US')} of $${BUDGET.toLocaleString('en-US')}</span>
+      </div>
+      <div class="adm-row">
+        <button class="btn btn-accent btn-sm" onclick="admSaveRoster()">Save ${esc(_adm.player)}'s week</button>
+        <button class="btn btn-danger btn-sm" onclick="admRemovePlayer()">Remove from this week</button>
+      </div>`;
+  }
+  h += admMsg('roster') + `</div>`;
+
+  h += `<div class="adm-card"><div class="adm-h">Rename or merge a player</div>
+    <div class="adm-note">Moves every week's roster, their draft, push notifications and beer settlements to the new name. Pick an existing name to merge.</div>
+    <div class="adm-row">
+      <select id="adm-from" class="adm-in"><option value="">From…</option>${allNames.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select>
+      <input id="adm-to" class="adm-in" placeholder="To name" list="adm-names" style="flex:1">
+      <datalist id="adm-names">${allNames.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <button class="btn btn-ghost btn-sm" onclick="admRename()">Rename</button>
+    </div>${admMsg('rename')}</div>`;
+
+  h += `<div class="adm-card"><div class="adm-h">Push notifications</div>
+    <div class="adm-row">
+      <input id="adm-push-title" class="adm-in" placeholder="Title" style="flex:1">
+    </div><div class="adm-row">
+      <input id="adm-push-body" class="adm-in" placeholder="Message to everyone" style="flex:1">
+      <button class="btn btn-ghost btn-sm" onclick="admSendPush()">Send to all</button>
+    </div>${admMsg('push')}
+    <div class="adm-row" style="margin-top:6px"><button class="btn btn-ghost btn-sm" onclick="admLoadSubs()">Show subscribed devices</button></div>
+    <div id="adm-subs"></div>${admMsg('subs')}</div>`;
+
+  h += `<div class="adm-card"><div class="adm-h">Repairs</div>
+    <div class="adm-row"><button class="btn btn-ghost btn-sm" onclick="admSweep()">Re-check this week's open prices</button></div>
+    <div class="adm-note">Replaces any stored open that falls outside that stock's actual day range — the stale-open problem from Mondays.</div>
+    <div class="adm-row"><button class="btn btn-ghost btn-sm" onclick="admRecap()">Write missing recap for ${esc(_adm.week ? fmtDate(_adm.week) : 'the selected week')}</button></div>
+    <div class="adm-note">For a closed week with no recap. Sends no notification.</div>
+    ${admMsg('repair')}</div>`;
+
+  h += `<div class="adm-row"><button class="btn btn-ghost btn-sm" onclick="adminLock()">Lock admin on this device</button></div>`;
+  el.innerHTML = h;
+}
+
+function admPickPlayer(v) {
+  if (v === '__new__') {
+    const name = (prompt('Player name to add to this week:') || '').trim();
+    if (!name) { renderAdmin(); return; }
+    _adm.player = name; _adm.rows = [];
+  } else { _adm.player = v || null; admLoadRows(); }
+  _adm.msg.roster = null;
+  renderAdmin();
+}
+
+async function admSaveRoster() {
+  const w = admWeek();
+  if (!w || !_adm.player) return;
+  const rows = _adm.rows.filter(r => String(r.ticker).trim());
+  try {
+    const res = await adminFetch('/api/admin/roster', { week_start: w.week_start, player: _adm.player,
+      picks: rows.map(r => ({ ticker: String(r.ticker).trim().toUpperCase(), allocation: Number(r.allocation), name: r.name, sector: r.sector })) });
+    // Then any prices that were edited.
+    let priceCount = 0;
+    for (const r of rows) {
+      const t = String(r.ticker).trim().toUpperCase();
+      for (const [kind, now, was] of [['open', r.open, r.open0], ['close', r.close, r.close0]]) {
+        if (kind === 'close' && w.status !== 'closed') continue;
+        if (String(now) === String(was)) continue;
+        await adminFetch('/api/admin/price', { week_start: w.week_start, kind, ticker: t, value: now === '' ? null : Number(now) });
+        priceCount++;
+      }
+    }
+    await admReload(); admLoadRows();
+    const gaps = [...(res.missing_open || []).map(t => `${t} (open)`), ...(res.missing_close || []).map(t => `${t} (close)`)]
+      .filter(g => !_adm.rows.some(r => (g.startsWith(r.ticker + ' (open)') && r.open !== '') || (g.startsWith(r.ticker + ' (close)') && r.close !== '')));
+    admSetMsg('roster', gaps.length ? 'adm-warn' : 'adm-ok',
+      `Saved ${_adm.player}'s roster${priceCount ? ` and ${priceCount} price${priceCount > 1 ? 's' : ''}` : ''}.` +
+      (gaps.length ? ` Still no price for: ${gaps.join(', ')} — those score $0 until set.` : ''));
+  } catch (e) { admSetMsg('roster', 'adm-err', e.message); }
+}
+
+async function admRemovePlayer() {
+  const w = admWeek();
+  if (!w || !_adm.player || !confirm(`Remove ${_adm.player} from the week of ${fmtDate(w.week_start)}?`)) return;
+  try {
+    await adminFetch('/api/admin/roster', { week_start: w.week_start, player: _adm.player, picks: null });
+    const who = _adm.player; _adm.player = null; _adm.rows = [];
+    await admReload();
+    admSetMsg('roster', 'adm-ok', `Removed ${who} from that week.`);
+  } catch (e) { admSetMsg('roster', 'adm-err', e.message); }
+}
+
+async function admRename() {
+  const from = document.getElementById('adm-from').value, to = document.getElementById('adm-to').value.trim();
+  if (!from || !to) return;
+  if (!confirm(`Move everything under "${from}" to "${to}"?`)) return;
+  try {
+    const r = await adminFetch('/api/admin/rename', { from, to });
+    await admReload();
+    admSetMsg('rename', r.conflicts.length ? 'adm-warn' : 'adm-ok',
+      `Renamed ${from} → ${to} in ${r.weeks_updated} week${r.weeks_updated === 1 ? '' : 's'}.` +
+      (r.conflicts.length ? ` Both names played in ${r.conflicts.map(fmtDate).join(', ')} — left untouched; fix those rosters by hand.` : ''));
+  } catch (e) { admSetMsg('rename', 'adm-err', e.message); }
+}
+
+async function admSendPush() {
+  const title = document.getElementById('adm-push-title').value.trim();
+  const body = document.getElementById('adm-push-body').value.trim();
+  if (!title || !confirm(`Send "${title}" to everyone?`)) return;
+  try {
+    const r = await adminFetch('/api/push', { title, body });
+    admSetMsg('push', 'adm-ok', `Sent to ${r.sent} device${r.sent === 1 ? '' : 's'}.`);
+  } catch (e) { admSetMsg('push', 'adm-err', e.message); }
+}
+
+async function admLoadSubs() {
+  try {
+    const { subs } = await adminFetch('/api/admin/push-subs');
+    document.getElementById('adm-subs').innerHTML = `<table class="adm-tbl">${subs.map(s => `<tr>
+      <td>${esc(s.player)}</td><td style="color:var(--muted2)">${esc(s.platform)}</td>
+      <td style="color:var(--muted2)">${s.created_at ? esc(fmtDate(String(s.created_at).slice(0, 10))) : ''}</td>
+      <td style="text-align:right"><button class="remove-btn" onclick="admDeleteSub(${Number(s.id)})" title="Remove">×</button></td></tr>`).join('')}</table>`;
+  } catch (e) { admSetMsg('subs', 'adm-err', e.message); }
+}
+
+async function admDeleteSub(id) {
+  if (!confirm('Remove this device? It stops getting notifications until it subscribes again.')) return;
+  try { await adminFetch('/api/admin/push-sub-delete', { id }); await admLoadSubs(); }
+  catch (e) { admSetMsg('subs', 'adm-err', e.message); }
+}
+
+async function admSweep() {
+  try {
+    const r = await adminFetch('/api/open-sweep', {});
+    await admReload();
+    admSetMsg('repair', 'adm-ok', r.note ? r.note : `Checked ${r.checked} opens; fixed ${r.patched}.`);
+  } catch (e) { admSetMsg('repair', 'adm-err', e.message); }
+}
+
+async function admRecap() {
+  if (!_adm.week) return;
+  try {
+    const r = await adminFetch(`/api/recap-backfill?week=${encodeURIComponent(_adm.week)}`, {});
+    admSetMsg('repair', 'adm-ok', r.skipped ? 'That week already has a recap.' : `Recap written: “${r.headline}”`);
+  } catch (e) { admSetMsg('repair', 'adm-err', e.message); }
 }
 
 // ─── STATS TAB ────────────────────────────────────────────────────────────────
@@ -4331,6 +4615,7 @@ window.addEventListener('load', async () => {
     maybeShowWeekResultsPopup();
   }
   updatePushUiState();
+  renderAdminUnlock();
   setupRealtime();
 });
 </script>

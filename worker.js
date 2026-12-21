@@ -1329,6 +1329,143 @@ export default {
       });
     }
 
+    // ─── ADMIN ────────────────────────────────────────────────────────────────
+    // Everything under /api/admin/ needs x-admin-key === PUSH_ADMIN_KEY. The
+    // in-app admin panel stores that key on the admin's device after a check
+    // here, so access is the key itself, never a player name anyone can type.
+    if (url.pathname.startsWith('/api/admin/')) {
+      if (!env.PUSH_ADMIN_KEY || request.headers.get('x-admin-key') !== env.PUSH_ADMIN_KEY) {
+        return json({ error: 'forbidden' }, 403);
+      }
+      let body = {};
+      if (request.method === 'POST') {
+        try { body = await request.json(); } catch { return json({ error: 'invalid json' }, 400); }
+      }
+      const TICKER = /^[A-Z0-9]{1,6}(\.[A-Z])?$/;
+      const DATE = /^\d{4}-\d{2}-\d{2}$/;
+      const loadWeek = async (ws) => {
+        if (!DATE.test(ws || '')) return null;
+        const rows = await sbGet(env, `sdl_weeks?week_start=eq.${ws}&select=*`);
+        return rows && rows[0] || null;
+      };
+      const patchWeek = async (week, patch) => {
+        const r = await sbPatch(env, `sdl_weeks?id=eq.${week.id}`, patch);
+        if (!r.ok) throw new Error(`save failed: ${r.status}`);
+      };
+
+      try {
+        if (url.pathname === '/api/admin/check') return json({ ok: true });
+
+        // Replace one player's roster for a week, or remove them (picks: null).
+        // Reports tickers that have no open/close price yet, because a swapped-in
+        // ticker on a live or closed week scores nothing until one is set.
+        if (url.pathname === '/api/admin/roster' && request.method === 'POST') {
+          const week = await loadWeek(body.week_start);
+          if (!week) return json({ error: 'no such week' }, 404);
+          const player = cleanStr(body.player, 30);
+          if (!player) return json({ error: 'player required' }, 400);
+          const rosters = { ...(week.rosters || {}) };
+          if (body.picks === null) {
+            delete rosters[player];
+          } else {
+            if (!Array.isArray(body.picks) || !body.picks.length || body.picks.length > 20) {
+              return json({ error: 'picks must be a non-empty list' }, 400);
+            }
+            const prev = new Map((rosters[player] || []).map((p) => [p.ticker, p]));
+            const picks = [];
+            for (const raw of body.picks) {
+              const ticker = String(raw && raw.ticker || '').trim().toUpperCase();
+              const allocation = Math.round(Number(raw && raw.allocation));
+              if (!TICKER.test(ticker)) return json({ error: `bad ticker: ${ticker || '(blank)'}` }, 400);
+              if (!(allocation > 0) || allocation > 100000) return json({ error: `bad allocation for ${ticker}` }, 400);
+              if (picks.some((p) => p.ticker === ticker)) return json({ error: `duplicate ticker: ${ticker}` }, 400);
+              const old = prev.get(ticker) || {};
+              picks.push({
+                ticker, allocation,
+                name: cleanStr(raw.name || old.name || ticker, 80),
+                sector: cleanStr(raw.sector || old.sector || 'Other', 60),
+              });
+            }
+            rosters[player] = picks;
+          }
+          await patchWeek(week, { rosters });
+          const tickers = (rosters[player] || []).map((p) => p.ticker);
+          const missing = (field) => week.status === 'draft' ? [] :
+            tickers.filter((t) => !(Number((week[field] || {})[t]) > 0));
+          return json({
+            ok: true, week_start: week.week_start, player, picks: rosters[player] || null,
+            missing_open: missing('prices_open'),
+            missing_close: week.status === 'closed' ? missing('prices_close') : [],
+          });
+        }
+
+        // Set or clear one stored price.
+        if (url.pathname === '/api/admin/price' && request.method === 'POST') {
+          const week = await loadWeek(body.week_start);
+          if (!week) return json({ error: 'no such week' }, 404);
+          const field = { open: 'prices_open', close: 'prices_close', live: 'prices_live' }[body.kind];
+          if (!field) return json({ error: 'kind must be open, close or live' }, 400);
+          const ticker = String(body.ticker || '').trim().toUpperCase();
+          if (!TICKER.test(ticker)) return json({ error: 'bad ticker' }, 400);
+          const prices = { ...(week[field] || {}) };
+          if (body.value === null || body.value === '') delete prices[ticker];
+          else {
+            const v = Number(body.value);
+            if (!(v > 0)) return json({ error: 'price must be a positive number' }, 400);
+            prices[ticker] = v;
+          }
+          await patchWeek(week, { [field]: prices });
+          return json({ ok: true, week_start: week.week_start, field, ticker, value: prices[ticker] ?? null });
+        }
+
+        // Rename or merge a player everywhere their name is stored: every week's
+        // rosters and draft_picks, push subscriptions, and beer settlements. If
+        // both names hold a roster in the same week, that week is reported and
+        // left alone rather than one silently overwriting the other.
+        if (url.pathname === '/api/admin/rename' && request.method === 'POST') {
+          const from = cleanStr(body.from, 30), to = cleanStr(body.to, 30);
+          if (!from || !to || from === to) return json({ error: 'need two different names' }, 400);
+          const weeks = await sbGet(env, 'sdl_weeks?select=id,week_start,rosters,draft_picks');
+          const updated = [], conflicts = [];
+          for (const w of (weeks || [])) {
+            const r = { ...(w.rosters || {}) }, d = { ...(w.draft_picks || {}) };
+            const inR = from in r, inD = from in d;
+            if (!inR && !inD) continue;
+            if ((inR && to in r) || (inD && to in d)) { conflicts.push(w.week_start); continue; }
+            if (inR) { r[to] = r[from]; delete r[from]; }
+            if (inD) { d[to] = d[from]; delete d[from]; }
+            await patchWeek(w, { rosters: r, draft_picks: d });
+            updated.push(w.week_start);
+          }
+          const enc = encodeURIComponent;
+          await sbPatch(env, `sdl_push_subscriptions?player_name=eq.${enc(from)}`, { player_name: to });
+          await sbPatch(env, `sdl_settlements?from_player=eq.${enc(from)}`, { from_player: to });
+          await sbPatch(env, `sdl_settlements?to_player=eq.${enc(from)}`, { to_player: to });
+          return json({ ok: true, from, to, weeks_updated: updated.length, conflicts });
+        }
+
+        if (url.pathname === '/api/admin/push-subs' && request.method === 'GET') {
+          const subs = await sbGet(env, 'sdl_push_subscriptions?select=id,player_name,endpoint,created_at&order=player_name.asc,id.asc');
+          return json({ subs: (subs || []).map((s) => ({
+            id: s.id, player: s.player_name, created_at: s.created_at,
+            platform: /apple\.com/.test(s.endpoint) ? 'iPhone/iPad' : /googleapis/.test(s.endpoint) ? 'Chrome/Android'
+              : /mozilla/.test(s.endpoint) ? 'Firefox' : /windows\.com/.test(s.endpoint) ? 'Edge/Windows' : 'other',
+          })) });
+        }
+
+        if (url.pathname === '/api/admin/push-sub-delete' && request.method === 'POST') {
+          const id = Number(body.id);
+          if (!Number.isInteger(id) || id <= 0) return json({ error: 'bad id' }, 400);
+          const r = await sbDelete(env, `sdl_push_subscriptions?id=eq.${id}`);
+          return json({ ok: r.ok, id });
+        }
+
+        return json({ error: 'unknown admin action' }, 404);
+      } catch (e) {
+        return json({ error: e.message || String(e) }, 500);
+      }
+    }
+
     if (url.pathname === '/api/recap-backfill' && request.method === 'POST') {
       // Admin-only: write the recap + headline for a closed week whose close
       // flow never ran (the Sep 14 and Sep 21 weeks, lost to the late-tick

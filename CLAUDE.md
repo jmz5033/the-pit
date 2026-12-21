@@ -229,6 +229,36 @@ tap right/left or arrow keys to move, Esc to close. Computed entirely from
   per open with negative animation delays so bills are already mid-fall; off
   under `prefers-reduced-motion`.
 
+## Admin
+
+An **Admin** tab for the commissioner. Unlock it in Settings → 🔐 Admin with
+`PUSH_ADMIN_KEY`. `/api/admin/check` verifies it; the key is then stored on that
+device (`localStorage pit_admin_key`), and "Lock admin on this device" removes
+it. **Access is the key, never a player name** — anyone can type "Justin".
+Every action goes through a worker endpoint that re-checks `x-admin-key`; a 403
+re-locks the panel.
+
+| Panel section | Endpoint |
+|---|---|
+| Edit a player's roster for any week (swap tickers, allocations, add/remove player) | `POST /api/admin/roster` `{week_start, player, picks \| null}` |
+| Fix an open/close price inline in the same table | `POST /api/admin/price` `{week_start, kind: open\|close\|live, ticker, value \| null}` |
+| Rename or merge a player | `POST /api/admin/rename` `{from, to}` |
+| List / remove push devices | `GET /api/admin/push-subs`, `POST /api/admin/push-sub-delete` `{id}` |
+| Send a push to everyone | existing `POST /api/push` |
+| Re-check this week's opens / write a missing recap | existing `/api/open-sweep`, `/api/recap-backfill` |
+
+- `roster` keeps each kept ticker's name/sector, rejects bad or duplicate
+  tickers, and returns `missing_open` / `missing_close`: a ticker swapped into a
+  live or closed week scores $0 until it has a price, so the panel says so.
+- `rename` moves rosters and draft_picks in every week, push subscriptions and
+  beer settlements. A week where **both** names hold a roster is left alone and
+  returned in `conflicts` instead of one overwriting the other.
+- **This is not a security boundary for the data.** Every `sdl_*` table's RLS
+  policy is `anon ALL`, and the client ships the publishable key, so anyone
+  could already edit anything with devtools. Admin is a convenience for the
+  commissioner. Real lock-down means moving client writes behind the worker and
+  tightening RLS — a larger change.
+
 ## Worker secrets currently expected
 
 | Secret | Used by |
